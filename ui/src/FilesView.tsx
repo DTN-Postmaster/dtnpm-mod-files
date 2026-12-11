@@ -1,7 +1,7 @@
 import { h } from 'preact';
 import { useState, useEffect } from 'preact/hooks';
-import { renderMarkdown } from './utils/markdown';
-import { SecurityBadge } from './SecurityBadge';
+import { renderMarkdown } from '@dtnpm/web-core-ui/utils/markdown';
+import { SecurityBadge } from '@dtnpm/web-core-ui/components/SecurityBadge';
 
 export interface FileBundleRecord {
   id: string;
@@ -46,18 +46,12 @@ function formatBytes(bytes: number): string {
   return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
 }
 
-// Format timestamp
+// Format UTC timestamp
 function formatDate(isoStr: string | number): string {
   try {
     const d = typeof isoStr === 'number' ? new Date(isoStr) : new Date(isoStr);
     if (isNaN(d.getTime())) return '';
-    return d.toLocaleString([], {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
+    return `${d.toISOString().replace('T', ' ').slice(0, 16)} UTC`;
   } catch {
     return '';
   }
