@@ -205,7 +205,7 @@ test.describe('Files Internal DTN Service (BUNDLE_LIST & Detail)', () => {
     await expect(page.locator('span:has-text("NEW")')).toBeVisible();
 
     await expect(page.locator('text=dtn://f4def/files')).toBeVisible();
-    await expect(page.locator('span:has-text("📌 STICKY")')).toBeVisible();
+    await expect(page.getByText('STICKY', { exact: true })).toBeVisible();
   });
 
   test('filters file bundles with search query', async ({ page }) => {

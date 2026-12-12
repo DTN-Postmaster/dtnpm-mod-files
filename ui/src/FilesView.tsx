@@ -2,6 +2,7 @@ import { h } from 'preact';
 import { useState, useEffect } from 'preact/hooks';
 import { renderMarkdown } from '@dtnpm/web-core-ui/utils/markdown';
 import { SecurityBadge } from '@dtnpm/web-core-ui/components/SecurityBadge';
+import { Icon } from '@dtnpm/web-core-ui/components/Icon';
 
 export interface FileBundleRecord {
   id: string;
@@ -242,7 +243,7 @@ export function FilesView({
                 }`}
                 title={detailData.bundle.is_sticky ? 'Unpin from station retention' : 'Pin to protect against lifetime expiration'}
               >
-                <span>📌</span>
+                <Icon name="pin" size={14} />
                 <span>{detailData.bundle.is_sticky ? 'Sticky (Protected)' : 'Make Sticky'}</span>
               </button>
 
@@ -252,7 +253,7 @@ export function FilesView({
                 download
                 class="px-3 py-1.5 text-xs font-semibold rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-800 dark:text-white flex items-center space-x-1.5 transition"
               >
-                <span>💾</span>
+                <Icon name="download" size={14} />
                 <span>Download ({formatBytes(detailData.bundle.size)})</span>
               </a>
 
@@ -262,7 +263,7 @@ export function FilesView({
                   onClick={() => onReply(detailData.bundle.source_eid)}
                   class="px-3 py-1.5 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white flex items-center space-x-1.5 shadow-sm transition"
                 >
-                  <span>✉️</span>
+                  <Icon name="reply" size={14} />
                   <span>Reply</span>
                 </button>
               )}
@@ -272,7 +273,7 @@ export function FilesView({
                 onClick={() => handleDelete(detailData.bundle.id)}
                 class="px-3 py-1.5 text-xs font-semibold rounded-xl bg-red-50 hover:bg-red-100 dark:bg-red-950/40 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-800 flex items-center space-x-1 transition"
               >
-                <span>🗑️</span>
+                <Icon name="trash-2" size={14} />
                 <span>Delete</span>
               </button>
             </div>
@@ -281,7 +282,7 @@ export function FilesView({
           {/* Missing file alert */}
           {detailData.file_missing && (
             <div class="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-xs text-amber-700 dark:text-amber-300 flex items-center space-x-2">
-              <span>⚠️</span>
+              <Icon name="alert-triangle" size={16} className="text-amber-500" />
               <span>The physical payload file is missing from station disk storage. Raw download and full rendering may be unavailable.</span>
             </div>
           )}
@@ -289,7 +290,7 @@ export function FilesView({
           {/* Bundle Headers Information Grid */}
           <div class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 p-5">
             <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-4 flex items-center space-x-1.5">
-              <span>📋</span>
+              <Icon name="file-text" size={14} className="text-slate-400" />
               <span>Bundle Headers</span>
             </h3>
 
@@ -303,7 +304,7 @@ export function FilesView({
                     class="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-white rounded"
                     title="Copy full Bundle ID"
                   >
-                    {copiedId ? '✓' : '📋'}
+                    <Icon name={copiedId ? 'check' : 'copy'} size={13} />
                   </button>
                 </div>
               </div>
@@ -339,7 +340,7 @@ export function FilesView({
                       class="text-amber-600 dark:text-amber-400 font-semibold cursor-help"
                       title="Retained under station storage quota"
                     >
-                      ⏳ Expired on {formatDate(detailData.bundle.expiry_timestamp)}
+                      <span class="inline-flex items-center gap-1"><Icon name="clock" size={12} /> Expired on {formatDate(detailData.bundle.expiry_timestamp)}</span>
                     </span>
                   ) : (
                     `expires: ${formatDate(detailData.bundle.expiry_timestamp)}`
@@ -370,7 +371,7 @@ export function FilesView({
           {/* Payload Content Viewer */}
           <div class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 p-5">
             <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-4 flex items-center space-x-1.5">
-              <span>👁️</span>
+              <Icon name="eye" size={14} className="text-slate-400" />
               <span>Payload Content</span>
             </h3>
 
@@ -406,7 +407,7 @@ export function FilesView({
             ) : detailData.bundle.mime_type.startsWith('audio/') ? (
               /* Audio Player */
               <div class="p-6 bg-slate-50 dark:bg-slate-900 rounded-xl flex flex-col items-center">
-                <span class="text-3xl mb-3">🎵</span>
+                <span class="mb-3"><Icon name="music" size={28} className="text-slate-400" /></span>
                 <audio
                   controls
                   class="w-full max-w-md"
@@ -433,7 +434,7 @@ export function FilesView({
             ) : (
               /* Fallback for other binary files */
               <div class="py-12 text-center text-slate-400">
-                <span class="text-4xl block mb-2">📦</span>
+                <span class="flex justify-center mb-2"><Icon name="package" size={36} className="text-slate-300 dark:text-slate-600" /></span>
                 <p class="font-medium text-slate-600 dark:text-slate-300">
                   Binary payload ({formatBytes(detailData.bundle.size)})
                 </p>
@@ -453,7 +454,7 @@ export function FilesView({
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <h1 class="text-2xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center space-x-2">
-                <span>📁</span>
+                <Icon name="folder" size={20} className="text-slate-500 dark:text-slate-400" />
                 <span>File Bundles</span>
               </h1>
               <p class="text-sm text-slate-500 dark:text-slate-400">
@@ -469,7 +470,7 @@ export function FilesView({
               disabled={loading}
               class="inline-flex items-center space-x-1.5 px-3.5 py-2 text-sm font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60 transition shadow-sm"
             >
-              <span>{loading ? '⏳' : '🔄'}</span>
+              <Icon name={loading ? 'loader-2' : 'refresh-cw'} size={14} className={loading ? 'animate-spin' : ''} />
               <span>Refresh</span>
             </button>
           </div>
@@ -477,7 +478,7 @@ export function FilesView({
           {/* Search Bar */}
           <div class="relative">
             <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400 text-sm">
-              🔍
+              <Icon name="search" size={14} className="text-slate-400" />
             </span>
             <input
               type="text"
@@ -503,7 +504,7 @@ export function FilesView({
             </div>
           ) : filtered.length === 0 ? (
             <div class="py-16 text-center text-slate-400 bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 p-8 shadow-sm">
-              <span class="text-4xl block mb-2">📭</span>
+              <span class="flex justify-center mb-2"><Icon name="inbox" size={36} className="text-slate-300 dark:text-slate-600" /></span>
               <p class="font-medium text-slate-600 dark:text-slate-300">No file bundles received yet</p>
               <p class="text-xs text-slate-400 mt-1 max-w-sm mx-auto">
                 Bundles addressed to this station's <code class="font-mono">/files</code> service will automatically appear here.
@@ -529,32 +530,37 @@ export function FilesView({
                 >
                   <div class="flex items-start space-x-3 min-w-0">
                     {/* Icon */}
-                    <div class="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-700 flex-shrink-0 flex items-center justify-center text-lg" aria-hidden="true">
-                      {b.mime_type.startsWith('image/')
-                        ? '🖼️'
-                        : b.mime_type.startsWith('video/')
-                        ? '🎬'
-                        : b.mime_type.startsWith('audio/')
-                        ? '🎵'
-                        : b.mime_type.includes('pdf')
-                        ? '📕'
-                        : b.mime_type.includes('zip') ||
-                          b.mime_type.includes('compressed') ||
-                          b.mime_type.includes('tar') ||
-                          b.mime_type.includes('gzip') ||
-                          b.mime_type.includes('zstd') ||
-                          b.mime_type.includes('xz') ||
-                          b.mime_type.includes('bzip')
-                        ? '🗜️'
-                        : b.mime_type.includes('sqlite') || b.mime_type.includes('sql')
-                        ? '🗄️'
-                        : b.mime_type.includes('gpx') ||
-                          b.mime_type.includes('kml') ||
-                          b.mime_type.includes('geo')
-                        ? '🗺️'
-                        : b.mime_type.startsWith('text/')
-                        ? '📄'
-                        : '📦'}
+                    <div class="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 flex-shrink-0 flex items-center justify-center" aria-hidden="true">
+                      <Icon
+                        name={
+                          b.mime_type.startsWith('image/')
+                            ? 'file-image'
+                            : b.mime_type.startsWith('video/')
+                            ? 'file-video'
+                            : b.mime_type.startsWith('audio/')
+                            ? 'file-audio'
+                            : b.mime_type.includes('pdf')
+                            ? 'file-text'
+                            : b.mime_type.includes('zip') ||
+                              b.mime_type.includes('compressed') ||
+                              b.mime_type.includes('tar') ||
+                              b.mime_type.includes('gzip') ||
+                              b.mime_type.includes('zstd') ||
+                              b.mime_type.includes('xz') ||
+                              b.mime_type.includes('bzip')
+                            ? 'file-archive'
+                            : b.mime_type.includes('sqlite') || b.mime_type.includes('sql')
+                            ? 'database'
+                            : b.mime_type.includes('gpx') ||
+                              b.mime_type.includes('kml') ||
+                              b.mime_type.includes('geo')
+                            ? 'map'
+                            : b.mime_type.startsWith('text/')
+                            ? 'file-text'
+                            : 'package'
+                        }
+                        size={18}
+                      />
                     </div>
 
                     <div class="min-w-0">
@@ -573,7 +579,7 @@ export function FilesView({
 
                         {b.is_sticky && (
                           <span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-300">
-                            📌 STICKY
+                            <span class="inline-flex items-center gap-1"><Icon name="pin" size={11} /> STICKY</span>
                           </span>
                         )}
 
@@ -584,7 +590,7 @@ export function FilesView({
                               b.expiry_timestamp
                             )} — retained under station storage quota`}
                           >
-                            <span>⏳ EXPIRED</span>
+                            <span class="inline-flex items-center gap-1"><Icon name="clock" size={11} /> EXPIRED</span>
                           </span>
                         )}
                       </div>
@@ -614,7 +620,7 @@ export function FilesView({
                       title={b.is_sticky ? 'Sticky (protected)' : 'Mark sticky'}
                       aria-label={b.is_sticky ? 'Unpin file' : 'Pin file'}
                     >
-                      <span aria-hidden="true">📌</span>
+                      <Icon name="pin" size={14} />
                     </button>
 
                     {/* Download */}
@@ -626,7 +632,7 @@ export function FilesView({
                       title="Download payload"
                       aria-label="Download payload"
                     >
-                      <span aria-hidden="true">💾</span>
+                      <Icon name="download" size={14} />
                     </a>
 
                     {/* Delete */}
@@ -636,7 +642,7 @@ export function FilesView({
                       title="Delete bundle"
                       aria-label="Delete bundle"
                     >
-                      <span aria-hidden="true">🗑️</span>
+                      <Icon name="trash-2" size={14} />
                     </button>
                   </div>
                 </div>
