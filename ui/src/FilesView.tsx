@@ -361,7 +361,7 @@ export function FilesView({
               </div>
 
               <div>
-                <span class="text-slate-400 block mb-0.5 font-medium">Authentification BPSec</span>
+                <span class="text-slate-400 block mb-0.5 font-medium">BPSec Authentication</span>
                 <SecurityBadge status={detailData.bundle.auth_status} showLabel={true} />
               </div>
             </div>
