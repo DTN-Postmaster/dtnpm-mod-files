@@ -283,7 +283,7 @@ export function FilesView({
           {detailData.file_missing && (
             <div class="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-xs text-amber-700 dark:text-amber-300 flex items-center space-x-2">
               <Icon name="alert-triangle" size={16} className="text-amber-500" />
-              <span>The physical payload file is missing from station disk storage. Raw download and full rendering may be unavailable.</span>
+              <span>The payload file is missing from station storage. Download and preview may be unavailable.</span>
             </div>
           )}
 
@@ -296,7 +296,7 @@ export function FilesView({
 
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
               <div>
-                <span class="text-slate-400 block mb-0.5 font-medium">Bundle Key / ID</span>
+                <span class="text-slate-400 block mb-0.5 font-medium">Bundle ID</span>
                 <div class="flex items-center space-x-1 font-mono text-slate-900 dark:text-white">
                   <span class="truncate">{detailData.bundle.id}</span>
                   <button
@@ -572,7 +572,7 @@ export function FilesView({
                         <SecurityBadge status={b.auth_status} showLabel={false} />
 
                         {!b.is_read && (
-                          <span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-purple-100 text-purple-800 dark:bg-purple-900/60 dark:text-purple-300">
+                          <span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300">
                             NEW
                           </span>
                         )}
