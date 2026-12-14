@@ -289,7 +289,7 @@ export function FilesView({
 
           {/* Bundle Headers Information Grid */}
           <div class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 p-5">
-            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-4 flex items-center space-x-1.5">
+            <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-4 flex items-center space-x-1.5">
               <Icon name="file-text" size={14} className="text-slate-400" />
               <span>Bundle Headers</span>
             </h3>
@@ -370,7 +370,7 @@ export function FilesView({
 
           {/* Payload Content Viewer */}
           <div class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 p-5">
-            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-4 flex items-center space-x-1.5">
+            <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-4 flex items-center space-x-1.5">
               <Icon name="eye" size={14} className="text-slate-400" />
               <span>Payload Content</span>
             </h3>
@@ -426,7 +426,7 @@ export function FilesView({
             ) : detailData.payload_preview ? (
               /* Markdown / Text Document Viewer */
               <div
-                class="prose prose-sm dark:prose-invert max-w-none p-4 bg-slate-50/50 dark:bg-slate-900/50 rounded-xl border border-slate-100 dark:border-slate-800"
+                class="prose prose-sm dark:prose-invert max-w-none p-4 bg-slate-50/70 dark:bg-slate-900/50 rounded-xl"
                 dangerouslySetInnerHTML={{
                   __html: renderMarkdown(detailData.payload_preview, { allowImages: true }),
                 }}
@@ -511,7 +511,7 @@ export function FilesView({
               </p>
             </div>
           ) : (
-            <div class="grid grid-cols-1 gap-3.5">
+            <div class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 divide-y divide-slate-200 dark:divide-slate-700 overflow-hidden">
               {filtered.map((b) => (
                 <div
                   key={b.id}
@@ -526,7 +526,7 @@ export function FilesView({
                       if (onSelectBundle) onSelectBundle(b.id);
                     }
                   }}
-                  class="cursor-pointer bg-white dark:bg-slate-800 hover:border-emerald-500/60 dark:hover:border-emerald-500/60 rounded-2xl p-4 sm:p-5 shadow-sm border border-slate-200 dark:border-slate-700 transition flex flex-col sm:flex-row sm:items-center justify-between gap-3 group focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  class="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-700/40 p-4 sm:p-5 transition flex flex-col sm:flex-row sm:items-center justify-between gap-3 group focus:outline-none focus:ring-2 focus:ring-inset focus:ring-emerald-500"
                 >
                   <div class="flex items-start space-x-3 min-w-0">
                     {/* Icon */}
