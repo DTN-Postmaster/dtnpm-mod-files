@@ -118,7 +118,7 @@ fn is_inline_media_mime(mime: &str) -> bool {
     essence.starts_with("image/") || essence.starts_with("audio/") || essence.starts_with("video/")
 }
 
-/// GET /api/v1/files - Lists all received file bundles.
+/// GET /api/files/v1 - Lists all received file bundles.
 pub async fn list_files(State(state): State<AppState>) -> impl IntoResponse {
     match state.internal_storage.list_file_bundles() {
         Ok(list) => (StatusCode::OK, Json(list)).into_response(),
@@ -126,7 +126,7 @@ pub async fn list_files(State(state): State<AppState>) -> impl IntoResponse {
     }
 }
 
-/// GET /api/v1/files/{id} - Gets file bundle metadata, text preview or bounded binary hex dump.
+/// GET /api/files/v1/{id} - Gets file bundle metadata, text preview or bounded binary hex dump.
 pub async fn get_file_details(
     State(state): State<AppState>,
     AxumPath(id): AxumPath<String>,
@@ -225,7 +225,7 @@ pub struct DownloadQuery {
     pub download: Option<bool>,
 }
 
-/// GET /api/v1/files/{id}/payload - Streams or downloads the raw payload file.
+/// GET /api/files/v1/{id}/payload - Streams or downloads the raw payload file.
 pub async fn download_file_payload(
     State(state): State<AppState>,
     AxumPath(id): AxumPath<String>,
@@ -284,7 +284,7 @@ pub async fn download_file_payload(
     .await
 }
 
-/// POST /api/v1/files/{id}/sticky - Toggles the sticky retention flag for a file bundle.
+/// POST /api/files/v1/{id}/sticky - Toggles the sticky retention flag for a file bundle.
 pub async fn toggle_file_sticky(
     State(state): State<AppState>,
     AxumPath(id): AxumPath<String>,
@@ -303,7 +303,7 @@ pub async fn toggle_file_sticky(
     }
 }
 
-/// POST /api/v1/files/{id}/read - Marks a file bundle as read.
+/// POST /api/files/v1/{id}/read - Marks a file bundle as read.
 pub async fn mark_file_read(
     State(state): State<AppState>,
     AxumPath(id): AxumPath<String>,
@@ -314,7 +314,7 @@ pub async fn mark_file_read(
     }
 }
 
-/// DELETE /api/v1/files/{id} - Deletes a file bundle and removes its payload.
+/// DELETE /api/files/v1/{id} - Deletes a file bundle and removes its payload.
 pub async fn delete_file_bundle(
     State(state): State<AppState>,
     AxumPath(id): AxumPath<String>,
@@ -337,7 +337,7 @@ pub async fn delete_file_bundle(
     }
 }
 
-/// GET /api/v1/files/unread - Returns unread count.
+/// GET /api/files/v1/unread - Returns unread count.
 pub async fn get_unread_count(State(state): State<AppState>) -> impl IntoResponse {
     match state.internal_storage.count_unread_files() {
         Ok(count) => (
