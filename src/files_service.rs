@@ -60,6 +60,11 @@ impl FilesService {
                 "FilesService: dropping delivered bundle due to strict policy without valid BPSec signature"
             );
             return Ok(());
+        } else if policy == VerifyPolicy::Warn && auth_status != AuthStatus::Valid {
+            warn!(
+                auth_status = ?auth_status,
+                "FilesService: accepting delivered bundle under warn policy without valid BPSec signature"
+            );
         }
 
         let bundle = &parsed.bundle;
@@ -440,24 +445,208 @@ mod tests {
         assert_eq!(storage.list_file_bundles().unwrap().len(), 1);
     }
 
-    #[tokio::test]
-    async fn warn_and_ignore_policies_accept_unsigned_bundles() {
-        for policy in [VerifyPolicy::Warn, VerifyPolicy::Ignore] {
-            let keystore = Arc::new(DirectionalKeyStore::empty());
-            keystore.set_policy(policy).unwrap();
-            let (service, storage, _tmp) = make_files_service(keystore, None);
-            let unsigned =
-                build_file_bundle("dtn://f4jxq/files", "dtn://stata/files", b"opt-in", 3600);
-            service
-                .handle_delivered_bundle(Bytes::from(unsigned))
-                .await
-                .unwrap();
-            assert_eq!(
-                storage.list_file_bundles().unwrap().len(),
-                1,
-                "policy {policy:?} should accept unsigned"
-            );
+    #[derive(Default)]
+    struct FieldRecorder(std::collections::BTreeMap<String, String>);
+
+    impl tracing::field::Visit for FieldRecorder {
+        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+            self.0.insert(field.name().to_string(), value.to_string());
         }
+
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            self.0
+                .insert(field.name().to_string(), format!("{value:?}"));
+        }
+    }
+
+    struct WarnCaptureSubscriber {
+        warns: Arc<std::sync::Mutex<Vec<std::collections::BTreeMap<String, String>>>>,
+    }
+
+    impl tracing::Subscriber for WarnCaptureSubscriber {
+        fn enabled(&self, _metadata: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+
+        fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+
+        fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+
+        fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
+
+        fn event(&self, event: &tracing::Event<'_>) {
+            if *event.metadata().level() == tracing::Level::WARN {
+                let mut recorder = FieldRecorder::default();
+                event.record(&mut recorder);
+                if let Ok(mut guard) = self.warns.lock() {
+                    guard.push(recorder.0);
+                }
+            }
+        }
+
+        fn enter(&self, _span: &tracing::span::Id) {}
+
+        fn exit(&self, _span: &tracing::span::Id) {}
+    }
+
+    async fn deliver_and_capture_warns(
+        service: &FilesService,
+        raw: Vec<u8>,
+    ) -> Vec<std::collections::BTreeMap<String, String>> {
+        use tracing::instrument::WithSubscriber;
+
+        let warns = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let subscriber = WarnCaptureSubscriber {
+            warns: Arc::clone(&warns),
+        };
+        service
+            .handle_delivered_bundle(Bytes::from(raw))
+            .with_subscriber(subscriber)
+            .await
+            .unwrap();
+        let mut guard = warns.lock().unwrap();
+        std::mem::take(&mut *guard)
+    }
+
+    fn assert_single_warn_log(
+        warns: &[std::collections::BTreeMap<String, String>],
+        expected_status: &str,
+    ) {
+        assert_eq!(
+            warns.len(),
+            1,
+            "expected 1 warn for {expected_status}: {warns:?}"
+        );
+        assert_eq!(
+            warns[0].get("auth_status").map(String::as_str),
+            Some(expected_status)
+        );
+        assert!(
+            warns[0]
+                .get("message")
+                .is_some_and(|m| m.contains("warn policy")),
+            "expected warn message to mention warn policy: {:?}",
+            warns[0].get("message")
+        );
+    }
+
+    fn sign_test_bundle(raw: &[u8], secret: &[u8]) -> Vec<u8> {
+        let parsed = parse(Bytes::copy_from_slice(raw)).unwrap();
+        let key = KeyEntry {
+            id: "test".into(),
+            direction: Direction::Outbound,
+            pattern: "dtn://stata/*".into(),
+            label: None,
+            secret: secret.to_vec(),
+            created_at: "now".into(),
+        };
+        sign_bundle_with_key(&parsed.bundle, raw, &key, None).unwrap()
+    }
+
+    #[tokio::test]
+    async fn warn_policy_logs_warning_and_accepts_unverified_while_ignore_is_silent() {
+        let valid_secret = b"files_inbound_secret_key_32_byte";
+        let wrong_secret = b"wrong_secret_key_32_bytes_123456";
+
+        // VerifyPolicy::Warn: logs a warn! for Unsigned, MissingKey, Invalid; silent for Valid; accepts all
+        let warn_keystore = Arc::new(DirectionalKeyStore::empty());
+        warn_keystore.set_policy(VerifyPolicy::Warn).unwrap();
+        warn_keystore
+            .add_key(
+                Direction::Inbound,
+                "dtn://f4jxq/*".to_string(),
+                valid_secret.to_vec(),
+                None,
+            )
+            .unwrap();
+        let (warn_service, warn_storage, _warn_tmp) = make_files_service(warn_keystore, None);
+
+        let unsigned = build_file_bundle(
+            "dtn://f4jxq/unsigned",
+            "dtn://stata/files",
+            b"warn-unsigned",
+            3600,
+        );
+        let warns = deliver_and_capture_warns(&warn_service, unsigned).await;
+        assert_single_warn_log(&warns, "Unsigned");
+
+        let missing_raw = build_file_bundle(
+            "dtn://unknown/missing",
+            "dtn://stata/files",
+            b"warn-missing",
+            3600,
+        );
+        let missing_signed = sign_test_bundle(&missing_raw, valid_secret);
+        let warns = deliver_and_capture_warns(&warn_service, missing_signed).await;
+        assert_single_warn_log(&warns, "MissingKey");
+
+        let invalid_raw = build_file_bundle(
+            "dtn://f4jxq/invalid",
+            "dtn://stata/files",
+            b"warn-invalid",
+            3600,
+        );
+        let invalid_signed = sign_test_bundle(&invalid_raw, wrong_secret);
+        let warns = deliver_and_capture_warns(&warn_service, invalid_signed).await;
+        assert_single_warn_log(&warns, "Invalid");
+
+        let valid_raw = build_file_bundle(
+            "dtn://f4jxq/valid",
+            "dtn://stata/files",
+            b"warn-valid",
+            3600,
+        );
+        let valid_signed = sign_test_bundle(&valid_raw, valid_secret);
+        let warns = deliver_and_capture_warns(&warn_service, valid_signed).await;
+        assert!(
+            warns.is_empty(),
+            "expected no warn for Valid signature: {warns:?}"
+        );
+
+        assert_eq!(
+            warn_storage.list_file_bundles().unwrap().len(),
+            4,
+            "VerifyPolicy::Warn should accept all 4 bundles"
+        );
+
+        // VerifyPolicy::Ignore: accepts unverified bundles silently (no warn!)
+        let ignore_keystore = Arc::new(DirectionalKeyStore::empty());
+        ignore_keystore.set_policy(VerifyPolicy::Ignore).unwrap();
+        let (ignore_service, ignore_storage, _ignore_tmp) =
+            make_files_service(ignore_keystore, None);
+
+        let ignore_unsigned = build_file_bundle(
+            "dtn://f4jxq/ignore-unsigned",
+            "dtn://stata/files",
+            b"ignore-unsigned",
+            3600,
+        );
+        let warns = deliver_and_capture_warns(&ignore_service, ignore_unsigned).await;
+        assert!(
+            warns.is_empty(),
+            "VerifyPolicy::Ignore must stay silent on unsigned: {warns:?}"
+        );
+
+        let ignore_invalid_raw = build_file_bundle(
+            "dtn://f4jxq/ignore-invalid",
+            "dtn://stata/files",
+            b"ignore-invalid",
+            3600,
+        );
+        let ignore_invalid_signed = sign_test_bundle(&ignore_invalid_raw, wrong_secret);
+        let warns = deliver_and_capture_warns(&ignore_service, ignore_invalid_signed).await;
+        assert!(
+            warns.is_empty(),
+            "VerifyPolicy::Ignore must stay silent on invalid signature: {warns:?}"
+        );
+
+        assert_eq!(
+            ignore_storage.list_file_bundles().unwrap().len(),
+            2,
+            "VerifyPolicy::Ignore should accept both unverified bundles"
+        );
     }
 
     #[tokio::test]
