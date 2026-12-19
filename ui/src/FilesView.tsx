@@ -1,6 +1,7 @@
 import { h } from 'preact';
 import { useState, useEffect } from 'preact/hooks';
 import { renderMarkdown } from '@dtnpm/web-core-ui/utils/markdown';
+import { sanitizeAudioMimeType } from '@dtnpm/web-core-ui/utils/audio';
 import { SecurityBadge } from '@dtnpm/web-core-ui/components/SecurityBadge';
 import { Icon } from '@dtnpm/web-core-ui/components/Icon';
 
@@ -23,9 +24,17 @@ export interface FileBundleRecord {
   delivery_updated_at?: number;
 }
 
+export interface FileHopCount {
+  count: number;
+  limit: number;
+}
+
 export interface FileDetailResponse {
   bundle: FileBundleRecord;
   payload_preview?: string | null;
+  hex_dump?: string | null;
+  hex_dump_truncated?: boolean;
+  hop_count?: FileHopCount | null;
   file_missing: boolean;
 }
 
@@ -76,6 +85,7 @@ export function FilesView({
   const [detailData, setDetailData] = useState<FileDetailResponse | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
+  const [copiedHex, setCopiedHex] = useState(false);
 
   // Fetch list of file bundles
   const fetchBundles = async () => {
@@ -103,7 +113,7 @@ export function FilesView({
   };
 
   // Fetch single bundle detail
-  const fetchDetail = async (id: string) => {
+  const fetchDetail = async (id: string, isCancelled?: () => boolean) => {
     setDetailLoading(true);
     try {
       const res = await fetch(`/api/files/v1/${encodeURIComponent(id)}`);
@@ -111,23 +121,25 @@ export function FilesView({
         throw new Error(`Bundle not found (HTTP ${res.status})`);
       }
       const data: FileDetailResponse = await res.json();
+      if (isCancelled?.()) return;
       setDetailData(data);
 
       // Update read status in local list
-      setBundles((prev) =>
-        prev.map((b) => (b.id === id ? { ...b, is_read: true } : b))
-      );
-      if (onUnreadChange) {
-        setBundles((cur) => {
-          const unread = cur.filter((b) => !b.is_read).length;
-          onUnreadChange(unread);
-          return cur;
-        });
-      }
+      setBundles((prev) => {
+        const next = prev.map((b) => (b.id === id ? { ...b, is_read: true } : b));
+        if (onUnreadChange) {
+          onUnreadChange(next.filter((b) => !b.is_read).length);
+        }
+        return next;
+      });
     } catch (e: any) {
-      setError(e.message);
+      if (!isCancelled?.()) {
+        setError(e.message);
+      }
     } finally {
-      setDetailLoading(false);
+      if (!isCancelled?.()) {
+        setDetailLoading(false);
+      }
     }
   };
 
@@ -187,19 +199,49 @@ export function FilesView({
 
   // When selectedBundleId prop changes
   useEffect(() => {
+    let cancelled = false;
+    setCopiedId(false);
+    setCopiedHex(false);
     if (selectedBundleId) {
-      fetchDetail(selectedBundleId);
+      fetchDetail(selectedBundleId, () => cancelled);
     } else {
       setDetailData(null);
     }
+    return () => {
+      cancelled = true;
+    };
   }, [selectedBundleId]);
 
   // Copy bundle ID helper
   const copyBundleId = (id: string) => {
-    navigator.clipboard.writeText(id);
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(id).catch(() => {});
+    }
     setCopiedId(true);
     setTimeout(() => setCopiedId(false), 2000);
   };
+
+  // Copy hex dump helper
+  const copyHexDump = (hex: string) => {
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(hex).catch(() => {});
+    }
+    setCopiedHex(true);
+    setTimeout(() => setCopiedHex(false), 2000);
+  };
+
+  const detailPayloadUrl = detailData
+    ? `/api/files/v1/${encodeURIComponent(detailData.bundle.id)}/payload`
+    : '';
+  const detailMimeNormalized = detailData
+    ? (detailData.bundle.mime_type || '').trim().toLowerCase()
+    : '';
+  const detailAudioMimeType = detailData
+    ? sanitizeAudioMimeType(detailData.bundle.mime_type)
+    : null;
+  const isDetailImage = detailMimeNormalized.startsWith('image/');
+  const isDetailVideo = detailMimeNormalized.startsWith('video/');
+  const isDetailAudio = detailMimeNormalized.startsWith('audio/');
 
   // Filtered list
   const filtered = bundles.filter((b) => {
@@ -365,6 +407,18 @@ export function FilesView({
                 <span class="text-slate-400 block mb-0.5 font-medium">BPSec Authentication</span>
                 <SecurityBadge status={detailData.bundle.auth_status} showLabel={true} />
               </div>
+
+              {detailData.hop_count && (
+                <div>
+                  <span class="text-slate-400 block mb-0.5 font-medium">Hop Count</span>
+                  <span
+                    data-testid="file-hop-count"
+                    class="font-mono text-slate-800 dark:text-slate-200"
+                  >
+                    {detailData.hop_count.count} / {detailData.hop_count.limit}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
 
@@ -379,47 +433,49 @@ export function FilesView({
               <div class="py-12 text-center text-slate-400 text-sm">
                 Loading payload...
               </div>
-            ) : detailData.bundle.mime_type.startsWith('image/') ? (
+            ) : isDetailImage ? (
               /* Image Viewer */
               <div class="flex flex-col items-center justify-center p-4 bg-slate-50 dark:bg-slate-900 rounded-xl">
                 <img
-                  src={`/api/files/v1/${encodeURIComponent(detailData.bundle.id)}/payload`}
+                  src={detailPayloadUrl}
                   alt="Payload Content"
                   class="max-h-[500px] max-w-full rounded-lg shadow-sm object-contain"
                 />
               </div>
-            ) : detailData.bundle.mime_type.startsWith('video/') ? (
+            ) : isDetailVideo ? (
               /* Video Player */
               <div class="p-4 bg-slate-50 dark:bg-slate-900 rounded-xl flex flex-col items-center">
                 <video
+                  key={detailData.bundle.id}
                   controls
                   playsinline
                   preload="metadata"
                   class="max-h-[500px] max-w-full rounded-lg shadow-sm bg-black"
                 >
                   <source
-                    src={`/api/files/v1/${encodeURIComponent(detailData.bundle.id)}/payload`}
+                    src={detailPayloadUrl}
                     type={detailData.bundle.mime_type}
                   />
                   Your browser does not support the video element.
                 </video>
               </div>
-            ) : detailData.bundle.mime_type.startsWith('audio/') ? (
+            ) : isDetailAudio ? (
               /* Audio Player */
               <div class="p-6 bg-slate-50 dark:bg-slate-900 rounded-xl flex flex-col items-center">
                 <span class="mb-3"><Icon name="music" size={28} className="text-slate-400" /></span>
                 <audio
+                  key={`${detailData.bundle.id}:${detailAudioMimeType ?? ''}`}
                   controls
+                  preload="metadata"
                   class="w-full max-w-md"
                 >
-                  <source
-                    src={`/api/files/v1/${encodeURIComponent(detailData.bundle.id)}/payload`}
-                    type="audio/ogg; codecs=opus"
-                  />
-                  <source
-                    src={`/api/files/v1/${encodeURIComponent(detailData.bundle.id)}/payload`}
-                    type="audio/ogg"
-                  />
+                  {detailAudioMimeType && (
+                    <source
+                      src={detailPayloadUrl}
+                      type={detailAudioMimeType}
+                    />
+                  )}
+                  <source src={detailPayloadUrl} />
                   Your browser does not support the audio element.
                 </audio>
               </div>
@@ -431,8 +487,43 @@ export function FilesView({
                   __html: renderMarkdown(detailData.payload_preview, { allowImages: true }),
                 }}
               />
+            ) : detailData.hex_dump ? (
+              /* Bounded Binary Hex Dump Viewer */
+              <div class="space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                  <span class="font-mono">
+                    Binary payload ({detailData.bundle.mime_type} · {formatBytes(detailData.bundle.size)})
+                    {detailData.hex_dump_truncated ? ' · showing first 4 KB' : ''}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => copyHexDump(detailData.hex_dump || '')}
+                    class="inline-flex items-center space-x-1 text-slate-500 hover:text-emerald-600 dark:text-slate-400 dark:hover:text-emerald-400 transition"
+                    title="Copy hex dump"
+                  >
+                    <Icon name={copiedHex ? 'check' : 'copy'} size={13} />
+                    <span>{copiedHex ? 'Copied' : 'Copy Hex'}</span>
+                  </button>
+                </div>
+                <div class="bg-slate-950 rounded-xl p-4 border border-slate-800 overflow-hidden">
+                  <div class="text-[11px] text-slate-400 font-mono mb-2">
+                    Offset (h) -- 00 01 02 03 04 05 06 07  08 09 0A 0B 0C 0D 0E 0F -- ASCII
+                  </div>
+                  <pre
+                    data-testid="binary-hex-dump"
+                    class="font-mono text-xs text-emerald-400 bg-slate-950 overflow-x-auto max-h-96 select-text"
+                  >
+                    {detailData.hex_dump}
+                  </pre>
+                </div>
+                {detailData.hex_dump_truncated && (
+                  <p class="text-xs text-slate-500 dark:text-slate-400">
+                    Hex dump truncated to the first 4 KB. Use the Download button above to inspect the complete file.
+                  </p>
+                )}
+              </div>
             ) : (
-              /* Fallback for other binary files */
+              /* Fallback for missing or empty binary files */
               <div class="py-12 text-center text-slate-400">
                 <span class="flex justify-center mb-2"><Icon name="package" size={36} className="text-slate-300 dark:text-slate-600" /></span>
                 <p class="font-medium text-slate-600 dark:text-slate-300">
@@ -512,7 +603,9 @@ export function FilesView({
             </div>
           ) : (
             <div class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 divide-y divide-slate-200 dark:divide-slate-700 overflow-hidden">
-              {filtered.map((b) => (
+              {filtered.map((b) => {
+                const mime = (b.mime_type || '').trim().toLowerCase();
+                return (
                 <div
                   key={b.id}
                   role="button"
@@ -533,29 +626,29 @@ export function FilesView({
                     <div class="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 flex-shrink-0 flex items-center justify-center" aria-hidden="true">
                       <Icon
                         name={
-                          b.mime_type.startsWith('image/')
+                          mime.startsWith('image/')
                             ? 'file-image'
-                            : b.mime_type.startsWith('video/')
+                            : mime.startsWith('video/')
                             ? 'file-video'
-                            : b.mime_type.startsWith('audio/')
+                            : mime.startsWith('audio/')
                             ? 'file-audio'
-                            : b.mime_type.includes('pdf')
+                            : mime.includes('pdf')
                             ? 'file-text'
-                            : b.mime_type.includes('zip') ||
-                              b.mime_type.includes('compressed') ||
-                              b.mime_type.includes('tar') ||
-                              b.mime_type.includes('gzip') ||
-                              b.mime_type.includes('zstd') ||
-                              b.mime_type.includes('xz') ||
-                              b.mime_type.includes('bzip')
+                            : mime.includes('zip') ||
+                              mime.includes('compressed') ||
+                              mime.includes('tar') ||
+                              mime.includes('gzip') ||
+                              mime.includes('zstd') ||
+                              mime.includes('xz') ||
+                              mime.includes('bzip')
                             ? 'file-archive'
-                            : b.mime_type.includes('sqlite') || b.mime_type.includes('sql')
+                            : mime.includes('sqlite') || mime.includes('sql')
                             ? 'database'
-                            : b.mime_type.includes('gpx') ||
-                              b.mime_type.includes('kml') ||
-                              b.mime_type.includes('geo')
+                            : mime.includes('gpx') ||
+                              mime.includes('kml') ||
+                              mime.includes('geo')
                             ? 'map'
-                            : b.mime_type.startsWith('text/')
+                            : mime.startsWith('text/')
                             ? 'file-text'
                             : 'package'
                         }
@@ -646,7 +739,8 @@ export function FilesView({
                     </button>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

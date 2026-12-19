@@ -11,10 +11,13 @@ use rusqlite::Connection;
 use dtnpm_web_core::{ModuleContext, WebModule};
 
 pub mod files_service;
+pub mod metadata;
 pub mod routes;
 
 pub use dtnpm_core::internal_storage::FileBundleRecord;
+pub use dtnpm_core::mesh_blocks::HopCountInfo;
 pub use files_service::FilesService;
+pub use metadata::FILES_METADATA_SCHEMA_SQL;
 
 /// SQL schema applied on the shared SQLite connection when registering [`FilesModule`].
 pub const FILES_SCHEMA_SQL: &str = include_str!("../migrations/0001_files_schema.sql");
@@ -51,6 +54,7 @@ impl WebModule for FilesModule {
 
     fn migrate(&self, conn: &Connection) -> anyhow::Result<()> {
         conn.execute_batch(FILES_SCHEMA_SQL)?;
+        metadata::migrate_metadata(conn)?;
         Ok(())
     }
 

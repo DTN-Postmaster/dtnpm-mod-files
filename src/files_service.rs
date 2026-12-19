@@ -98,6 +98,7 @@ impl FilesService {
         let lifetime_secs = bundle.primary.lifetime.as_secs().min(365 * 86_400);
         let expiry_timestamp =
             creation_timestamp.saturating_add((lifetime_secs as i64).saturating_mul(1000));
+        let hop_count = crate::metadata::extract_hop_count(bundle, &parsed.data);
 
         let (inferred_mime, _) = dtnpm_core::bundle_inspector::infer_mime_type(payload_slice);
         let mime_type = inferred_mime.to_string();
@@ -195,6 +196,14 @@ impl FilesService {
                 );
             }
         } else {
+            if let Err(meta_err) =
+                crate::metadata::save_hop_count(&self.storage, &bundle_id, hop_count.as_ref())
+            {
+                warn!(
+                    bundle_id = %bundle_id,
+                    "FilesService: failed to persist hop count metadata: {meta_err}"
+                );
+            }
             info!(
                 "Stored new file bundle from {} (id: {}, bytes: {})",
                 source_eid,
@@ -632,5 +641,60 @@ mod tests {
         assert_eq!(done.delivery_status.as_deref(), Some("delivered"));
         assert_eq!(done.delivery_reason, Some(0));
         assert_eq!(done.delivery_updated_at, Some(1_700_000_200_000));
+    }
+
+    #[tokio::test]
+    async fn delivered_bundle_captures_hop_count_when_present_and_none_when_absent() {
+        use dtnpm_core::mesh_blocks::HopCountInfo;
+        use hardy_bpv7::hop_info::HopInfo;
+        use std::num::NonZeroU8;
+
+        let keystore = Arc::new(DirectionalKeyStore::empty());
+        keystore.set_policy(VerifyPolicy::Warn).unwrap();
+        let (service, storage, _tmp) = make_files_service(keystore, None);
+
+        let src: Eid = "dtn://f4jxq/files".parse().unwrap();
+        let dst: Eid = "dtn://stata/files".parse().unwrap();
+
+        let (bundle_with_hop, raw_with_hop) = Builder::new(src.clone(), dst.clone())
+            .with_lifetime(Duration::from_secs(3600))
+            .with_hop_count(&HopInfo {
+                limit: NonZeroU8::new(16).unwrap(),
+                count: 2,
+            })
+            .with_payload(b"hop-file".to_vec().into())
+            .build(CreationTimestamp::now())
+            .unwrap();
+        let key_with_hop = bundle_with_hop.primary.id.to_key();
+
+        service
+            .handle_delivered_bundle(Bytes::from(raw_with_hop.into_vec()))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            crate::metadata::get_hop_count(&storage, &key_with_hop).unwrap(),
+            Some(HopCountInfo {
+                count: 2,
+                limit: 16,
+            })
+        );
+
+        let (bundle_no_hop, raw_no_hop) = Builder::new(src, dst)
+            .with_lifetime(Duration::from_secs(3600))
+            .with_payload(b"plain-file".to_vec().into())
+            .build(CreationTimestamp::now())
+            .unwrap();
+        let key_no_hop = bundle_no_hop.primary.id.to_key();
+
+        service
+            .handle_delivered_bundle(Bytes::from(raw_no_hop.into_vec()))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            crate::metadata::get_hop_count(&storage, &key_no_hop).unwrap(),
+            None
+        );
     }
 }

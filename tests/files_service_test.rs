@@ -505,6 +505,345 @@ async fn test_files_payload_range_requests_and_mime_detection() {
     );
 }
 
+#[tokio::test]
+async fn test_files_detail_bounded_hex_dump_and_path_safety() {
+    let srv = TestServerBuilder::new()
+        .node_id("dtn://stata/")
+        .callsign("STATA")
+        .with_module(Arc::new(FilesModule::new()))
+        .build()
+        .await
+        .unwrap();
+
+    let storage_dir = srv.ctx.internal_storage.files_dir().to_path_buf();
+
+    let insert_binary = |id: &str, filename: &str, mime: &str, bytes: &[u8]| {
+        let path = storage_dir.join(filename);
+        std::fs::write(&path, bytes).unwrap();
+        let record = FileBundleRecord {
+            id: id.to_string(),
+            source_eid: "dtn://sender/files".to_string(),
+            destination_eid: "dtn://stata/files".to_string(),
+            creation_timestamp: 1_700_000_000_000,
+            lifetime_secs: 3600,
+            expiry_timestamp: 1_700_003_600_000,
+            size: bytes.len() as u64,
+            payload_path: path.to_str().unwrap().to_string(),
+            mime_type: mime.to_string(),
+            is_sticky: false,
+            is_read: false,
+            created_at: "2026-12-19T12:00:00Z".to_string(),
+            auth_status: "unsigned".to_string(),
+            delivery_status: None,
+            delivery_reason: None,
+            delivery_updated_at: None,
+        };
+        srv.ctx
+            .internal_storage
+            .insert_file_bundle(&record)
+            .unwrap();
+    };
+
+    // 1. Small binary payload -> full hex dump, not truncated
+    let small_bytes: Vec<u8> = (0u8..32).collect();
+    insert_binary(
+        "small_bin",
+        "small.bin",
+        "application/octet-stream",
+        &small_bytes,
+    );
+    let res = srv.get("/api/files/v1/small_bin").await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let detail: Value = serde_json::from_slice(
+        &axum::body::to_bytes(res.into_body(), 1024 * 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(detail["payload_preview"].is_null());
+    assert_eq!(detail["hex_dump_truncated"], false);
+    assert_eq!(detail["file_missing"], false);
+    assert_eq!(
+        detail["hex_dump"].as_str(),
+        Some(dtnpm_core::bundle_inspector::format_hex_dump(&small_bytes).as_str())
+    );
+
+    // 2. Exact 4 KiB boundary -> full hex dump, not truncated
+    let exact_4k: Vec<u8> = (0..4096).map(|i| (i % 251) as u8).collect();
+    insert_binary(
+        "exact_4k_bin",
+        "exact_4k.bin",
+        "application/octet-stream",
+        &exact_4k,
+    );
+    let res = srv.get("/api/files/v1/exact_4k_bin").await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let detail: Value = serde_json::from_slice(
+        &axum::body::to_bytes(res.into_body(), 1024 * 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(detail["hex_dump_truncated"], false);
+    assert_eq!(
+        detail["hex_dump"].as_str(),
+        Some(dtnpm_core::bundle_inspector::format_hex_dump(&exact_4k).as_str())
+    );
+
+    // 3. Large binary payload (>4 KiB) -> bounded to first 4096 bytes with truncated=true
+    let large_bytes: Vec<u8> = (0..6000).map(|i| (i % 256) as u8).collect();
+    insert_binary(
+        "large_bin",
+        "large.bin",
+        "application/octet-stream",
+        &large_bytes,
+    );
+    let res = srv.get("/api/files/v1/large_bin").await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let detail: Value = serde_json::from_slice(
+        &axum::body::to_bytes(res.into_body(), 1024 * 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(detail["payload_preview"].is_null());
+    assert_eq!(detail["hex_dump_truncated"], true);
+    let expected_hex = dtnpm_core::bundle_inspector::format_hex_dump(&large_bytes[..4096]);
+    assert_eq!(detail["hex_dump"].as_str(), Some(expected_hex.as_str()));
+    assert_eq!(detail["hex_dump"].as_str().unwrap().lines().count(), 256);
+
+    // 4. Empty binary payload -> hex_dump is null, not truncated
+    insert_binary("empty_bin", "empty.bin", "application/octet-stream", &[]);
+    let res = srv.get("/api/files/v1/empty_bin").await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let detail: Value = serde_json::from_slice(
+        &axum::body::to_bytes(res.into_body(), 1024 * 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(detail["hex_dump"].is_null());
+    assert_eq!(detail["hex_dump_truncated"], false);
+    assert_eq!(detail["file_missing"], false);
+
+    // 5. Inline audio media -> no hex_dump and no payload_preview
+    insert_binary(
+        "wav_audio",
+        "clip.wav",
+        "audio/wav",
+        b"RIFF\x24\0\0\0WAVEfmt ",
+    );
+    let res = srv.get("/api/files/v1/wav_audio").await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let detail: Value = serde_json::from_slice(
+        &axum::body::to_bytes(res.into_body(), 1024 * 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(detail["hex_dump"].is_null());
+    assert!(detail["payload_preview"].is_null());
+    assert_eq!(detail["hex_dump_truncated"], false);
+
+    // 6. Symlink escaping files_dir must be rejected for both detail and payload download
+    #[cfg(unix)]
+    {
+        let outside_dir = tempfile::tempdir().unwrap();
+        let secret_file = outside_dir.path().join("outside_secret.bin");
+        std::fs::write(&secret_file, b"TOP-SECRET-OUTSIDE").unwrap();
+
+        let symlink_path = storage_dir.join("escape_link.bin");
+        std::os::unix::fs::symlink(&secret_file, &symlink_path).unwrap();
+
+        let escape_record = FileBundleRecord {
+            id: "symlink_escape".to_string(),
+            source_eid: "dtn://sender/files".to_string(),
+            destination_eid: "dtn://stata/files".to_string(),
+            creation_timestamp: 1_700_000_000_001,
+            lifetime_secs: 3600,
+            expiry_timestamp: 1_700_003_600_001,
+            size: 18,
+            payload_path: symlink_path.to_str().unwrap().to_string(),
+            mime_type: "application/octet-stream".to_string(),
+            is_sticky: false,
+            is_read: false,
+            created_at: "2026-12-19T12:00:01Z".to_string(),
+            auth_status: "unsigned".to_string(),
+            delivery_status: None,
+            delivery_reason: None,
+            delivery_updated_at: None,
+        };
+        srv.ctx
+            .internal_storage
+            .insert_file_bundle(&escape_record)
+            .unwrap();
+
+        let res = srv.get("/api/files/v1/symlink_escape").await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let detail: Value = serde_json::from_slice(
+            &axum::body::to_bytes(res.into_body(), 1024 * 1024)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(detail["hex_dump"].is_null());
+        assert!(detail["payload_preview"].is_null());
+        assert_eq!(detail["file_missing"], true);
+
+        let dl_res = srv.get("/api/files/v1/symlink_escape/payload").await;
+        assert_eq!(dl_res.status(), StatusCode::FORBIDDEN);
+    }
+
+    // 7. Direct path outside files_dir and `..` traversal path must also be rejected
+    let outside_dir = tempfile::tempdir().unwrap();
+    let outside_file = outside_dir.path().join("outside.bin");
+    std::fs::write(&outside_file, b"OUTSIDE-DATA").unwrap();
+
+    for (case_id, bad_path) in [
+        ("outside_abs", outside_file.to_str().unwrap().to_string()),
+        (
+            "dotdot_traversal",
+            format!("{}/../outside.bin", storage_dir.display()),
+        ),
+    ] {
+        let bad_record = FileBundleRecord {
+            id: case_id.to_string(),
+            source_eid: "dtn://sender/files".to_string(),
+            destination_eid: "dtn://stata/files".to_string(),
+            creation_timestamp: 1_700_000_000_002,
+            lifetime_secs: 3600,
+            expiry_timestamp: 1_700_003_600_002,
+            size: 12,
+            payload_path: bad_path,
+            mime_type: "application/octet-stream".to_string(),
+            is_sticky: false,
+            is_read: false,
+            created_at: "2026-12-19T12:00:02Z".to_string(),
+            auth_status: "unsigned".to_string(),
+            delivery_status: None,
+            delivery_reason: None,
+            delivery_updated_at: None,
+        };
+        srv.ctx
+            .internal_storage
+            .insert_file_bundle(&bad_record)
+            .unwrap();
+
+        let res = srv.get(&format!("/api/files/v1/{case_id}")).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let detail: Value = serde_json::from_slice(
+            &axum::body::to_bytes(res.into_body(), 1024 * 1024)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(detail["hex_dump"].is_null());
+        assert_eq!(detail["file_missing"], true);
+
+        let dl_res = srv.get(&format!("/api/files/v1/{case_id}/payload")).await;
+        assert_eq!(dl_res.status(), StatusCode::FORBIDDEN);
+    }
+}
+
+#[tokio::test]
+async fn test_files_hop_count_block_type_10_api_exposure() {
+    use hardy_bpv7::hop_info::HopInfo;
+    use std::num::NonZeroU8;
+
+    let srv = TestServerBuilder::new()
+        .node_id("dtn://stata/")
+        .callsign("STATA")
+        .with_module(Arc::new(FilesModule::new()))
+        .build()
+        .await
+        .unwrap();
+
+    let src: Eid = "dtn://f4jxq/files".parse().unwrap();
+    let dst: Eid = "dtn://stata/files".parse().unwrap();
+
+    // 1. Bundle WITH Hop Count block (Type 10): count=3, limit=16
+    let (bundle_with_hop, raw_with_hop) = Builder::new(src.clone(), dst.clone())
+        .with_lifetime(Duration::from_secs(3600))
+        .with_hop_count(&HopInfo {
+            limit: NonZeroU8::new(16).unwrap(),
+            count: 3,
+        })
+        .with_payload([0xDE, 0xAD, 0xBE, 0xEF].as_slice().into())
+        .build(CreationTimestamp::now())
+        .unwrap();
+    let id_with_hop = bundle_with_hop.primary.id.to_key();
+
+    srv.ctx
+        .injector
+        .inject(Bytes::from(raw_with_hop.into_vec()))
+        .await
+        .unwrap();
+
+    // 2. Bundle WITHOUT Hop Count block
+    let (bundle_no_hop, raw_no_hop) = Builder::new(src, dst)
+        .with_lifetime(Duration::from_secs(3600))
+        .with_payload(b"no hop count payload".as_slice().into())
+        .build(CreationTimestamp::now())
+        .unwrap();
+    let id_no_hop = bundle_no_hop.primary.id.to_key();
+
+    srv.ctx
+        .injector
+        .inject(Bytes::from(raw_no_hop.into_vec()))
+        .await
+        .unwrap();
+
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let res = srv
+        .get(&format!("/api/files/v1/{}", url_encode(&id_with_hop)))
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let detail_with_hop: Value = serde_json::from_slice(
+        &axum::body::to_bytes(res.into_body(), 1024 * 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(detail_with_hop["hop_count"]["count"], 3);
+    assert_eq!(detail_with_hop["hop_count"]["limit"], 16);
+    assert!(
+        detail_with_hop["hex_dump"]
+            .as_str()
+            .unwrap()
+            .contains("de ad be ef")
+    );
+    assert_eq!(detail_with_hop["hex_dump_truncated"], false);
+
+    let res = srv
+        .get(&format!("/api/files/v1/{}", url_encode(&id_no_hop)))
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let detail_no_hop: Value = serde_json::from_slice(
+        &axum::body::to_bytes(res.into_body(), 1024 * 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(detail_no_hop["hop_count"].is_null());
+
+    // Deleting the bundle must cascade-delete its hop count metadata
+    let del_res = srv
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/api/files/v1/{}", url_encode(&id_with_hop)))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(del_res.status(), StatusCode::OK);
+    assert_eq!(
+        dtnpm_mod_files::metadata::get_hop_count(&srv.ctx.internal_storage, &id_with_hop).unwrap(),
+        None
+    );
+}
+
 fn url_encode(input: &str) -> String {
     let mut encoded = String::new();
     for byte in input.bytes() {
