@@ -770,6 +770,7 @@ dependencies = [
  "tokio-stream",
  "tokio-util",
  "toml 0.8.23",
+ "toml_edit",
  "tracing",
  "tracing-subscriber",
  "yaml_serde",
@@ -803,7 +804,7 @@ dependencies = [
 
 [[package]]
 name = "dtnpm-web-core"
-version = "0.3.0-rc.3"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "axum",
