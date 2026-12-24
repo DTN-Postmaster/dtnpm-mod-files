@@ -147,8 +147,14 @@ pub async fn get_file_details(
                 SafePayloadPath::Valid(safe_path) => {
                     if is_text_preview_mime(&record.mime_type) {
                         match read_bounded_prefix(&safe_path, MAX_TEXT_PREVIEW_BYTES).await {
-                            Ok((buffer, _)) => {
+                            Ok((buffer, truncated)) => {
                                 preview = Some(String::from_utf8_lossy(&buffer).into_owned());
+                                if !buffer.is_empty() {
+                                    let hex_len = buffer.len().min(MAX_HEX_DUMP_BYTES);
+                                    hex_dump = Some(format_hex_dump(&buffer[..hex_len]));
+                                    hex_dump_truncated =
+                                        truncated || buffer.len() > MAX_HEX_DUMP_BYTES;
+                                }
                             }
                             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                                 file_missing = true;
