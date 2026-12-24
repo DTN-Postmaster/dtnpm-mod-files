@@ -141,6 +141,7 @@ impl FilesService {
             "audio/wav" => "wav",
             "audio/flac" => "flac",
             "audio/mpeg" => "mp3",
+            "audio/codec2" | "audio/x-codec2" => "c2",
             s if s.starts_with("audio/ogg") => "ogg",
             s if s.starts_with("audio/webm") => "webm",
             _ => "bin",

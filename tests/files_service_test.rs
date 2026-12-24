@@ -844,6 +844,43 @@ async fn test_files_hop_count_block_type_10_api_exposure() {
     );
 }
 
+#[tokio::test]
+async fn test_files_service_stores_codec2_payload_with_c2_extension() {
+    let srv = TestServerBuilder::new()
+        .node_id("dtn://stata/")
+        .callsign("STATA")
+        .with_module(Arc::new(FilesModule::new()))
+        .build()
+        .await
+        .expect("TestServerBuilder should build with FilesModule");
+
+    let c2_payload = b"\xC0\xDE\xC2\x00\x08\x05\x00\x01\x02\x03\x04\x05\x06";
+    let source_eid: Eid = "dtn://va3nb/files".parse().unwrap();
+    let dest_eid: Eid = "dtn://stata/files".parse().unwrap();
+    let (_bundle, bin) = Builder::new(source_eid, dest_eid)
+        .with_payload(c2_payload.as_slice().into())
+        .with_lifetime(Duration::from_secs(3600))
+        .build(CreationTimestamp::now())
+        .expect("bundle should build");
+
+    srv.ctx
+        .injector
+        .inject(Bytes::from(bin.into_vec()))
+        .await
+        .expect("injection should succeed");
+
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let list = srv.ctx.internal_storage.list_file_bundles().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].mime_type, "audio/codec2");
+    assert!(
+        list[0].payload_path.ends_with(".c2"),
+        "expected .c2 extension, got {}",
+        list[0].payload_path
+    );
+}
+
 fn url_encode(input: &str) -> String {
     let mut encoded = String::new();
     for byte in input.bytes() {
