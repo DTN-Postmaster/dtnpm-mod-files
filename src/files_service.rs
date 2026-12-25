@@ -210,6 +210,15 @@ impl FilesService {
                     "FilesService: failed to persist hop count metadata: {meta_err}"
                 );
             }
+            if let Err(retain_err) =
+                self.storage
+                    .retain_raw_bundle(&bundle_id, &parsed.data, expiry_timestamp)
+            {
+                warn!(
+                    bundle_id = %bundle_id,
+                    "FilesService: failed to retain raw bundle: {retain_err}"
+                );
+            }
             info!(
                 "Stored new file bundle from {} (id: {}, bytes: {})",
                 source_eid,

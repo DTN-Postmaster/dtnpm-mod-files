@@ -1,9 +1,10 @@
 import { h } from 'preact';
 import { useState, useEffect } from 'preact/hooks';
-import { renderMarkdown } from '@dtnpm/web-core-ui/utils/markdown';
-import { sanitizeAudioMimeType } from '@dtnpm/web-core-ui/utils/audio';
 import { SecurityBadge } from '@dtnpm/web-core-ui/components/SecurityBadge';
 import { Icon } from '@dtnpm/web-core-ui/components/Icon';
+import { BundlePayloadViewer } from '@dtnpm/web-core-ui/components/BundlePayloadViewer';
+import { BundleInspectorModal } from '@dtnpm/web-core-ui/components/BundleInspectorModal';
+import { formatBytes } from '@dtnpm/web-core-ui/utils/format';
 
 export interface FileBundleRecord {
   id: string;
@@ -47,15 +48,6 @@ interface FilesViewProps {
   onUnreadChange?: (unread: number) => void;
 }
 
-// Format byte sizes into readable units
-function formatBytes(bytes: number): string {
-  if (bytes === 0) return '0 B';
-  const k = 1024;
-  const sizes = ['B', 'KB', 'MB', 'GB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
-}
-
 // Format UTC timestamp
 function formatDate(isoStr: string | number): string {
   try {
@@ -85,7 +77,7 @@ export function FilesView({
   const [detailData, setDetailData] = useState<FileDetailResponse | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
-  const [copiedHex, setCopiedHex] = useState(false);
+  const [inspectBundleId, setInspectBundleId] = useState<string | null>(null);
 
   // Fetch list of file bundles
   const fetchBundles = async () => {
@@ -201,7 +193,6 @@ export function FilesView({
   useEffect(() => {
     let cancelled = false;
     setCopiedId(false);
-    setCopiedHex(false);
     if (selectedBundleId) {
       fetchDetail(selectedBundleId, () => cancelled);
     } else {
@@ -221,27 +212,9 @@ export function FilesView({
     setTimeout(() => setCopiedId(false), 2000);
   };
 
-  // Copy hex dump helper
-  const copyHexDump = (hex: string) => {
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(hex).catch(() => {});
-    }
-    setCopiedHex(true);
-    setTimeout(() => setCopiedHex(false), 2000);
-  };
-
   const detailPayloadUrl = detailData
     ? `/api/files/v1/${encodeURIComponent(detailData.bundle.id)}/payload`
     : '';
-  const detailMimeNormalized = detailData
-    ? (detailData.bundle.mime_type || '').trim().toLowerCase()
-    : '';
-  const detailAudioMimeType = detailData
-    ? sanitizeAudioMimeType(detailData.bundle.mime_type)
-    : null;
-  const isDetailImage = detailMimeNormalized.startsWith('image/');
-  const isDetailVideo = detailMimeNormalized.startsWith('video/');
-  const isDetailAudio = detailMimeNormalized.startsWith('audio/');
 
   // Filtered list
   const filtered = bundles.filter((b) => {
@@ -287,6 +260,18 @@ export function FilesView({
               >
                 <Icon name="pin" size={14} />
                 <span>{detailData.bundle.is_sticky ? 'Sticky (Protected)' : 'Make Sticky'}</span>
+              </button>
+
+              {/* Inspect Bundle */}
+              <button
+                type="button"
+                data-testid="inspect-file-bundle-btn"
+                onClick={() => setInspectBundleId(detailData.bundle.id)}
+                class="px-3 py-1.5 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center space-x-1.5 transition"
+                title="Inspect full BPv7 bundle blocks & TREB path"
+              >
+                <Icon name="search" size={14} />
+                <span>Inspect Bundle</span>
               </button>
 
               {/* Download */}
@@ -422,117 +407,23 @@ export function FilesView({
             </div>
           </div>
 
-          {/* Payload Content Viewer */}
+          {/* Payload Content Viewer (shared BundlePayloadViewer) */}
           <div class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 p-5">
-            <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-4 flex items-center space-x-1.5">
-              <Icon name="eye" size={14} className="text-slate-400" />
-              <span>Payload Content</span>
-            </h3>
-
             {detailLoading ? (
               <div class="py-12 text-center text-slate-400 text-sm">
                 Loading payload...
               </div>
-            ) : isDetailImage ? (
-              /* Image Viewer */
-              <div class="flex flex-col items-center justify-center p-4 bg-slate-50 dark:bg-slate-900 rounded-xl">
-                <img
-                  src={detailPayloadUrl}
-                  alt="Payload Content"
-                  class="max-h-[500px] max-w-full rounded-lg shadow-sm object-contain"
-                />
-              </div>
-            ) : isDetailVideo ? (
-              /* Video Player */
-              <div class="p-4 bg-slate-50 dark:bg-slate-900 rounded-xl flex flex-col items-center">
-                <video
-                  key={detailData.bundle.id}
-                  controls
-                  playsinline
-                  preload="metadata"
-                  class="max-h-[500px] max-w-full rounded-lg shadow-sm bg-black"
-                >
-                  <source
-                    src={detailPayloadUrl}
-                    type={detailData.bundle.mime_type}
-                  />
-                  Your browser does not support the video element.
-                </video>
-              </div>
-            ) : isDetailAudio ? (
-              /* Audio Player */
-              <div class="p-6 bg-slate-50 dark:bg-slate-900 rounded-xl flex flex-col items-center">
-                <span class="mb-3"><Icon name="music" size={28} className="text-slate-400" /></span>
-                <audio
-                  key={`${detailData.bundle.id}:${detailAudioMimeType ?? ''}`}
-                  controls
-                  preload="metadata"
-                  class="w-full max-w-md"
-                >
-                  {detailAudioMimeType && (
-                    <source
-                      src={detailPayloadUrl}
-                      type={detailAudioMimeType}
-                    />
-                  )}
-                  <source src={detailPayloadUrl} />
-                  Your browser does not support the audio element.
-                </audio>
-              </div>
-            ) : detailData.payload_preview ? (
-              /* Markdown / Text Document Viewer */
-              <div
-                class="prose prose-sm dark:prose-invert max-w-none p-4 bg-slate-50/70 dark:bg-slate-900/50 rounded-xl"
-                dangerouslySetInnerHTML={{
-                  __html: renderMarkdown(detailData.payload_preview, { allowImages: true }),
-                }}
-              />
-            ) : detailData.hex_dump ? (
-              /* Bounded Binary Hex Dump Viewer */
-              <div class="space-y-3">
-                <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-                  <span class="font-mono">
-                    Binary payload ({detailData.bundle.mime_type} · {formatBytes(detailData.bundle.size)})
-                    {detailData.hex_dump_truncated ? ' · showing first 4 KB' : ''}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => copyHexDump(detailData.hex_dump || '')}
-                    class="inline-flex items-center space-x-1 text-slate-500 hover:text-emerald-600 dark:text-slate-400 dark:hover:text-emerald-400 transition"
-                    title="Copy hex dump"
-                  >
-                    <Icon name={copiedHex ? 'check' : 'copy'} size={13} />
-                    <span>{copiedHex ? 'Copied' : 'Copy Hex'}</span>
-                  </button>
-                </div>
-                <div class="bg-slate-950 rounded-xl p-4 border border-slate-800 overflow-hidden">
-                  <div class="text-[11px] text-slate-400 font-mono mb-2">
-                    Offset (h) -- 00 01 02 03 04 05 06 07  08 09 0A 0B 0C 0D 0E 0F -- ASCII
-                  </div>
-                  <pre
-                    data-testid="binary-hex-dump"
-                    class="font-mono text-xs text-emerald-400 bg-slate-950 overflow-x-auto max-h-96 select-text"
-                  >
-                    {detailData.hex_dump}
-                  </pre>
-                </div>
-                {detailData.hex_dump_truncated && (
-                  <p class="text-xs text-slate-500 dark:text-slate-400">
-                    Hex dump truncated to the first 4 KB. Use the Download button above to inspect the complete file.
-                  </p>
-                )}
-              </div>
             ) : (
-              /* Fallback for missing or empty binary files */
-              <div class="py-12 text-center text-slate-400">
-                <span class="flex justify-center mb-2"><Icon name="package" size={36} className="text-slate-300 dark:text-slate-600" /></span>
-                <p class="font-medium text-slate-600 dark:text-slate-300">
-                  Binary payload ({formatBytes(detailData.bundle.size)})
-                </p>
-                <p class="text-xs text-slate-400 mt-1">
-                  Click the Download button above to inspect or save this file.
-                </p>
-              </div>
+              <BundlePayloadViewer
+                bundleId={detailData.bundle.id}
+                mimeType={detailData.bundle.mime_type}
+                payloadUrl={detailPayloadUrl}
+                payloadSize={detailData.bundle.size}
+                payloadPreview={detailData.payload_preview}
+                hexDump={detailData.hex_dump}
+                fileMissing={detailData.file_missing}
+                hexDumpTruncated={detailData.hex_dump_truncated}
+              />
             )}
           </div>
         </div>
@@ -716,6 +607,21 @@ export function FilesView({
                       <Icon name="pin" size={14} />
                     </button>
 
+                    {/* Inspect Bundle */}
+                    <button
+                      type="button"
+                      data-testid="inspect-file-card-bundle-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setInspectBundleId(b.id);
+                      }}
+                      class="p-2 text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition"
+                      title="Inspect full BPv7 bundle blocks & TREB path"
+                      aria-label="Inspect bundle"
+                    >
+                      <Icon name="search" size={14} />
+                    </button>
+
                     {/* Download */}
                     <a
                       href={`/api/files/v1/${encodeURIComponent(b.id)}/payload?download=true`}
@@ -745,6 +651,12 @@ export function FilesView({
           )}
         </div>
       )}
+
+      {/* Shared Bundle Inspector Modal */}
+      <BundleInspectorModal
+        bundleId={inspectBundleId}
+        onClose={() => setInspectBundleId(null)}
+      />
     </div>
   );
 }
