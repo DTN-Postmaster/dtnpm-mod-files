@@ -14,7 +14,6 @@ export interface FileBundleRecord {
   lifetime_secs: number;
   expiry_timestamp: number;
   size: number;
-  payload_path: string;
   mime_type: string;
   is_sticky: boolean;
   is_read: boolean;

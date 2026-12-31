@@ -10,7 +10,7 @@ use dtnpm_core::bundle_inspector::format_hex_dump;
 use dtnpm_core::secure_fs::open_regular_nofollow;
 use dtnpm_web_core::ModuleContext as AppState;
 use serde_json::json;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 /// Maximum payload bytes read into memory for UTF-8 text/JSON previews (64 KiB).
 const MAX_TEXT_PREVIEW_BYTES: usize = 64 * 1024;
@@ -20,9 +20,10 @@ const MAX_HEX_DUMP_BYTES: usize = 4 * 1024;
 
 /// Helper for Axum 500 responses.
 fn internal_error<E: std::fmt::Display>(err: E) -> (StatusCode, Json<serde_json::Value>) {
+    error!(error = %err, "Files API internal error");
     (
         StatusCode::INTERNAL_SERVER_ERROR,
-        Json(json!({ "error": err.to_string() })),
+        Json(json!({ "error": "Internal server error" })),
     )
 }
 

@@ -881,6 +881,99 @@ async fn test_files_service_stores_codec2_payload_with_c2_extension() {
     );
 }
 
+#[tokio::test]
+async fn test_files_api_omits_payload_path_and_sanitizes_internal_errors() {
+    let srv = TestServerBuilder::new()
+        .node_id("dtn://stata/")
+        .callsign("STATA")
+        .with_module(Arc::new(FilesModule::new()))
+        .build()
+        .await
+        .expect("TestServerBuilder should build with FilesModule");
+
+    let storage_dir = srv.ctx.internal_storage.files_dir().to_path_buf();
+    let payload_file = storage_dir.join("secret_internal_blob_name.txt");
+    std::fs::write(&payload_file, b"hello world").unwrap();
+
+    let record = FileBundleRecord {
+        id: "bundle_no_leak".to_string(),
+        source_eid: "dtn://f4jxq/files".to_string(),
+        destination_eid: "dtn://stata/files".to_string(),
+        creation_timestamp: 1_700_000_000_000,
+        lifetime_secs: 3600,
+        expiry_timestamp: 1_700_003_600_000,
+        size: 11,
+        payload_path: payload_file.to_str().unwrap().to_string(),
+        mime_type: "text/plain".to_string(),
+        is_sticky: false,
+        is_read: false,
+        created_at: "2026-12-31T12:00:00Z".to_string(),
+        auth_status: "valid".to_string(),
+        delivery_status: None,
+        delivery_reason: None,
+        delivery_updated_at: None,
+    };
+    srv.ctx
+        .internal_storage
+        .insert_file_bundle(&record)
+        .unwrap();
+
+    // 1. GET /api/files/v1 must omit payload_path and server filesystem path
+    let list_res = srv.get("/api/files/v1").await;
+    assert_eq!(list_res.status(), StatusCode::OK);
+    let list_body = axum::body::to_bytes(list_res.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    let list_text = String::from_utf8_lossy(&list_body);
+    assert!(
+        !list_text.contains("payload_path"),
+        "GET /api/files/v1 must not expose payload_path: {list_text}"
+    );
+    assert!(
+        !list_text.contains("secret_internal_blob_name"),
+        "GET /api/files/v1 must not expose server payload filename: {list_text}"
+    );
+
+    // 2. GET /api/files/v1/{id} must omit payload_path and server filesystem path
+    let detail_res = srv.get("/api/files/v1/bundle_no_leak").await;
+    assert_eq!(detail_res.status(), StatusCode::OK);
+    let detail_body = axum::body::to_bytes(detail_res.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    let detail_text = String::from_utf8_lossy(&detail_body);
+    assert!(
+        !detail_text.contains("payload_path"),
+        "GET /api/files/v1/{{id}} must not expose payload_path: {detail_text}"
+    );
+    assert!(
+        !detail_text.contains("secret_internal_blob_name"),
+        "GET /api/files/v1/{{id}} must not expose server payload filename: {detail_text}"
+    );
+
+    // 3. Simulated internal SQLite error must return generic HTTP 500 without leaking table/error details
+    {
+        let conn_arc = srv.ctx.internal_storage.connection();
+        let conn = conn_arc.lock().unwrap();
+        conn.execute_batch("DROP TABLE files_bundles;").unwrap();
+    }
+
+    let err_res = srv.get("/api/files/v1").await;
+    assert_eq!(err_res.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let err_body = axum::body::to_bytes(err_res.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    let err_text = String::from_utf8_lossy(&err_body);
+    assert!(
+        !err_text.contains("files_bundles") && !err_text.contains("no such table"),
+        "HTTP 500 response leaked internal SQLite details: {err_text}"
+    );
+    let err_json: Value = serde_json::from_slice(&err_body).unwrap();
+    assert_eq!(
+        err_json,
+        serde_json::json!({ "error": "Internal server error" })
+    );
+}
+
 fn url_encode(input: &str) -> String {
     let mut encoded = String::new();
     for byte in input.bytes() {
