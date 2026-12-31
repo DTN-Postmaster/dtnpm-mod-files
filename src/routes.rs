@@ -7,9 +7,9 @@ use axum::extract::{Path as AxumPath, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use dtnpm_core::bundle_inspector::format_hex_dump;
+use dtnpm_core::secure_fs::open_regular_nofollow;
 use dtnpm_web_core::ModuleContext as AppState;
 use serde_json::json;
-use tokio::io::AsyncReadExt;
 use tracing::{info, warn};
 
 /// Maximum payload bytes read into memory for UTF-8 text/JSON previews (64 KiB).
@@ -71,31 +71,31 @@ async fn resolve_safe_payload_path(files_dir: &Path, raw_path: &str) -> SafePayl
     SafePayloadPath::Valid(canonical_path)
 }
 
-/// Reads at most `max_bytes` from a regular file asynchronously and reports whether
-/// additional bytes exist beyond the cap (`truncated == true`).
+/// Reads at most `max_bytes` from a regular, non-symlink file without blocking on FIFOs
+/// and reports whether additional bytes exist beyond the cap (`truncated == true`).
 async fn read_bounded_prefix(path: &Path, max_bytes: usize) -> std::io::Result<(Vec<u8>, bool)> {
-    let file = tokio::fs::File::open(path).await?;
-    let meta = file.metadata().await?;
-    if !meta.is_file() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "payload path is not a regular file",
-        ));
-    }
+    let path_owned = path.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        use std::io::Read;
 
-    let probe_limit = max_bytes.saturating_add(1);
-    let initial_cap = usize::try_from(meta.len())
-        .unwrap_or(probe_limit)
-        .min(probe_limit);
-    let mut buffer = Vec::with_capacity(initial_cap);
-    let mut take = file.take(probe_limit as u64);
-    take.read_to_end(&mut buffer).await?;
+        let file = open_regular_nofollow(&path_owned)?;
+        let meta = file.metadata()?;
+        let probe_limit = max_bytes.saturating_add(1);
+        let initial_cap = usize::try_from(meta.len())
+            .unwrap_or(probe_limit)
+            .min(probe_limit);
+        let mut buffer = Vec::with_capacity(initial_cap);
+        let mut take = file.take(probe_limit as u64);
+        take.read_to_end(&mut buffer)?;
 
-    let truncated = buffer.len() > max_bytes;
-    if truncated {
-        buffer.truncate(max_bytes);
-    }
-    Ok((buffer, truncated))
+        let truncated = buffer.len() > max_bytes;
+        if truncated {
+            buffer.truncate(max_bytes);
+        }
+        Ok((buffer, truncated))
+    })
+    .await
+    .map_err(|e| std::io::Error::other(format!("payload preview task failed: {e}")))?
 }
 
 fn mime_essence(mime: &str) -> String {
